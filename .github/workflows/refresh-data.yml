@@ -27,6 +27,16 @@ jobs:
 
       - name: Commit and push if the snapshots changed
         run: |
+          # The scripts don't always write players in the same order, so a file can differ as text
+          # while holding the same data. Put those back: a commit here redeploys the site.
+          for f in public/data/player_info.json public/data/wrc_plus.json; do
+            if git show "HEAD:$f" > /tmp/old.json 2>/dev/null && python3 -c '
+          import json, sys
+          sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)
+          ' /tmp/old.json "$f"; then
+              git checkout -- "$f"
+            fi
+          done
           if git diff --quiet -- public/data/player_info.json public/data/wrc_plus.json; then
             echo "No changes to player_info.json or wrc_plus.json, skipping commit."
             exit 0
