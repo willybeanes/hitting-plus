@@ -20,7 +20,12 @@ interface FgRow {
   "wRC+": number;
 }
 
-async function fetchSeason(season: number): Promise<Map<number, number>> {
+interface FgPage {
+  data?: FgRow[];
+  totalCount?: number;
+}
+
+async function fetchPage(season: number, page: number): Promise<FgPage> {
   const params = new URLSearchParams({
     pos: "all",
     stats: "bat",
@@ -31,21 +36,39 @@ async function fetchSeason(season: number): Promise<Map<number, number>> {
     season1: String(season),
     month: "0",
     ind: "0",
-    pageitems: "5000",
-    pagenum: "1",
+    pageitems: "200",
+    pagenum: String(page),
     sortstat: "WAR",
     sortdir: "default",
   });
   const res = await fetch(`${PROXY}?${params}`);
-  if (!res.ok) throw new Error(`FanGraphs proxy HTTP ${res.status} for season ${season}`);
-  const json = (await res.json()) as { data?: FgRow[] };
+  if (!res.ok) throw new Error(`FanGraphs proxy HTTP ${res.status} for season ${season}, page ${page}`);
+  return (await res.json()) as FgPage;
+}
+
+/**
+ * FanGraphs returns at most 200 rows per request, whatever pageitems asks for, so read
+ * pages until totalCount rows are in. Throws rather than return a partial season, which
+ * would silently blank wRC+ for everyone missing.
+ */
+async function fetchSeason(season: number): Promise<Map<number, number>> {
   const map = new Map<number, number>();
-  for (const row of json.data ?? []) {
-    if (row.xMLBAMID != null && row["wRC+"] != null) {
-      map.set(row.xMLBAMID, row["wRC+"]);
+  let seen = 0;
+  for (let page = 1; ; page++) {
+    const { data, totalCount } = await fetchPage(season, page);
+    if (totalCount == null) throw new Error(`FanGraphs sent no totalCount for season ${season}`);
+    const rows = data ?? [];
+    seen += rows.length;
+    for (const row of rows) {
+      if (row.xMLBAMID != null && row["wRC+"] != null) {
+        map.set(row.xMLBAMID, row["wRC+"]);
+      }
+    }
+    if (seen >= totalCount) return map;
+    if (rows.length === 0) {
+      throw new Error(`FanGraphs returned ${seen} of ${totalCount} rows for season ${season}`);
     }
   }
-  return map;
 }
 
 async function main() {
